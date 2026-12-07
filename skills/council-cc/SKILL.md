@@ -4,6 +4,8 @@ description: "Claude Code only: a model council for hard decisions. Codex and tw
 compatibility: "Claude Code only: runs on its Agent and SendMessage tools. Member A needs the Codex plugin for Claude Code (openai/codex-plugin-cc), the Codex CLI and Node.js 18.18+."
 disable-model-invocation: true
 argument-hint: "[--check] <question>"
+model: fable
+effort: max
 ---
 
 # council-cc — model council
@@ -31,8 +33,9 @@ Skeptic role: "You are the skeptic on a council. Identify the most obvious solut
 
 - You are the council's secretary, not a member: never add your own opinion to the members' materials or to the result.
 - Texts travel as files: each member writes its own answer file, and you pass paths. Your one edit to a member's file is anonymizing it: before a round's files go to anyone, delete the words that reveal an author's model, vendor or role, and leave the rest as written.
+- Launch B and C with `model: "opus"`, the latest Opus, and the chair with `model: "fable"`, Claude's most capable model (`opus` if Fable is unavailable); all with `effort: "max"`. Model and effort carry over when you continue a member with SendMessage.
 - Launch subagents without the `name` parameter: with Agent Teams enabled, a named subagent becomes a teammate.
-- Reply in the language of the question. Before step 1, briefly tell the user the council is convened and will take a few minutes.
+- Reply in the language of the question. Before step 1, briefly tell the user the council is convened and will take a while.
 
 ## Before the council
 
@@ -56,8 +59,8 @@ Each member's message is its role, the round's task and format, then this ending
 
       bash "$S/scripts/codex.sh" "$D" "$D/rN/A.md" "$D/codex/rN.md" "$D/brief.md" <answer files so far>
 
-  Answer files so far: none in round 1, `"$D"/r1/*.md` in round 2, `"$D"/r1/*.md "$D"/r2/*.md` in round 3. The script appends the files to the message, writes Codex's answer to `$D/rN/A.md`, and resumes the same Codex session every round. It prints one status line, also saved to `$D/codex/status`. `CODEX_UNAVAILABLE: …` takes A out for the rest of the council: carry on with B and C and give the reason in the result.
-- **B and C.** Add to the message: "Write your answer with the Write tool to $D/rN/<letter>.md — the only file you create — then reply with one word: DONE." Round 1: launch an Agent (`general-purpose`) and save the agentId from its spawn result. Later rounds: SendMessage to that agentId, so the member keeps what it read and reasoned. If a member can't be continued, launch a new Agent with its message and "Read the brief: $D/brief.md".
+  Answer files so far: none in round 1, `"$D"/r1/*.md` in round 2, `"$D"/r1/*.md "$D"/r2/*.md` in round 3. The script appends a request to use sub-agents and the files to the message, writes Codex's answer to `$D/rN/A.md`, and resumes the same Codex session every round. It prints one status line, also saved to `$D/codex/status`. `CODEX_UNAVAILABLE: …` takes A out for the rest of the council: carry on with B and C and give the reason in the result.
+- **B and C.** Add to the message: "Gather and check facts (code, documentation, sources) with read-only general-purpose subagents in parallel when there is a lot to cover; launch them without `model` or `effort`, so they inherit yours. Do the reasoning yourself, and check first-hand the facts your conclusion rests on. Write your answer with the Write tool to $D/rN/<letter>.md — the only file you create — then reply with one word: DONE." Round 1: launch an Agent (`general-purpose`) and save the agentId from its spawn result. Later rounds: SendMessage to that agentId, so the member keeps what it read and reasoned. If a member can't be continued, launch a new Agent with its message and "Read the brief: $D/brief.md".
 
 The round is done when `$D/rN/` holds an answer from every member still in the council.
 
@@ -112,7 +115,7 @@ Otherwise hold round 3, the last one. It is the right of reply: the chair sees e
 
 Launch one Agent (`general-purpose`) as the chair with the task:
 
-"You are the chair of the council. Read $D/brief.md and the members' files in $D/r1, $D/r2 and, if it exists, $D/r3; the members are A, B and C. Decide on the strength of the arguments, not the number of votes. If the best answer combines ideas, assemble it. Read-only. Write the verdict in the language of the question and reply with the verdict only."
+"You are the chair of the council. Read $D/brief.md and the members' files in $D/r1, $D/r2 and, if it exists, $D/r3; the members are A, B and C. Decide on the strength of the arguments, not the number of votes. Where members contradict each other on a fact that the code or a reliable source can settle, check it before deciding: yourself or with read-only general-purpose subagents in parallel, launched without `model` or `effort` so they inherit yours. If the best answer combines ideas, assemble it. Read-only. Write the verdict in the language of the question and reply with the verdict only."
 
 Verdict format (translate the headings into the language of the question):
 
@@ -128,12 +131,12 @@ Verdict format (translate the headings into the language of the question):
 Delete Codex's session: `bash "$S/scripts/codex.sh" --cleanup "$D"`. Then show the verdict unchanged, and below it:
 
     ---
-    Members: A — Codex (<model>, <effort>), B — Claude (expert), C — Claude (skeptic). Reply round: held / not needed.
+    Members: A — Codex (<model>, <effort>), B — Claude Opus (expert), C — Claude Opus (skeptic); chair — Claude <Fable / Opus>. Reply round: held / not needed.
     Final positions: A — …; B — …; C — …
     Materials: <path of $D>
 
-If Codex didn't take part or ran on its default model, say so.
+If Codex didn't take part or ran on its default model, or the chair ran on Opus because Fable was unavailable, say so.
 
 ## --check mode
 
-Run `bash "$S/scripts/codex.sh" --ready`; if it prints anything but `READY`, follow `$S/references/setup.md`. Then run `bash "$S/scripts/codex.sh" --check` (timeout 600000) and `claude --version`, and show all results as a ✅ / ❌ list. The check starts a Codex session and resumes it, the same path a council takes. If Codex ran on its default model, say the council will use that model.
+Run `bash "$S/scripts/codex.sh" --ready`; if it prints anything but `READY`, follow `$S/references/setup.md`. Then run `bash "$S/scripts/codex.sh" --check` (timeout 600000), `claude --version`, and `claude -p --model <m> --effort max "Reply with one word: OK"` for `opus` and for `fable`, and show all results as a ✅ / ❌ list. The Codex check starts a Codex session and resumes it, the same path a council takes. If Codex ran on its default model, say the council will use that model. If Codex fails with `model_not_found`, its CLI is too old for the council's model: offer to run `codex update`. If `fable` fails, say the chair will run on Opus.

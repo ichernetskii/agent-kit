@@ -2,7 +2,7 @@
 # Council member A: Codex, called file in, file out, so nobody retypes its text.
 #
 #   codex.sh <dir> <out> <prompt> [file...]
-#       Sends <prompt> with the files appended to Codex and writes its answer to <out>.
+#       Sends <prompt>, a request to use sub-agents and the files to Codex; writes its answer to <out>.
 #       The first call for <dir> starts a Codex session; later calls resume it, so Codex
 #       keeps what it read and reasoned. Prompts, logs and the session id live in <dir>/codex/.
 #   codex.sh --ready           is everything the council needs from Codex in place?
@@ -14,9 +14,12 @@
 #   OK model=<model> effort=<effort>
 #   CODEX_UNAVAILABLE: <reason>
 
-MODEL="${COUNCIL_CODEX_MODEL:-gpt-6.1-sol}"
-EFFORT="${COUNCIL_CODEX_EFFORT:-high}"
-TIMEOUT="${COUNCIL_CODEX_TIMEOUT:-600}"   # seconds per Codex call
+# shortcut: Codex has no "latest Astra" alias, so the model is pinned; bump it when a newer Astra ships.
+MODEL="${COUNCIL_CODEX_MODEL:-gpt-6.2-astra}"
+# max, not ultra: ultra makes delegation proactive but sends every request, sub-agents' too, at the
+# catalog's multi-agent effort, xhigh for Astra. The prompt asks for sub-agents instead (see call).
+EFFORT="${COUNCIL_CODEX_EFFORT:-max}"
+TIMEOUT="${COUNCIL_CODEX_TIMEOUT:-3600}"  # seconds per Codex call; max effort with sub-agents runs long
 PLUGIN=codex@openai-codex                 # https://github.com/openai/codex-plugin-cc
 
 # Run codex with the given arguments: stdin from $input, stderr to $log, killed after $TIMEOUT.
@@ -35,15 +38,15 @@ run() {
 }
 
 # One Codex turn: resume the council's session, or start one and remember its id.
+# Codex clamps the context window to the model's maximum: 872K tokens for gpt-6.2-astra.
 turn() {
-  local model=(-m "$MODEL")
-  [ -f "$state/default-model" ] && model=()
+  local opts=(-c model_reasoning_effort="$EFFORT" -c web_search=live -c model_context_window=1000000
+    --skip-git-repo-check -o "$out")
+  [ -f "$state/default-model" ] || opts=(-m "$MODEL" "${opts[@]}")
   if [ -s "$state/session" ]; then
-    run exec resume "${model[@]}" -c model_reasoning_effort="$EFFORT" -c sandbox_mode=read-only \
-      --skip-git-repo-check -o "$out" "$(cat "$state/session")" -
+    run exec resume "${opts[@]}" -c sandbox_mode=read-only "$(cat "$state/session")" -
   else
-    run exec "${model[@]}" -c model_reasoning_effort="$EFFORT" --sandbox read-only \
-      --skip-git-repo-check -o "$out" -
+    run exec "${opts[@]}" --sandbox read-only -
     local rc=$?
     sed -n 's/^session id: //p' "$log" | head -n 1 > "$state/session"
     return $rc
@@ -70,6 +73,8 @@ call() {
   log="$state/call-$n.log"
   {
     cat "$prompt"
+    # Below ultra, Codex spawns sub-agents only when asked; without overrides they keep its model and effort.
+    printf '\n\nGather and check facts (code, documentation, sources) with sub-agents in parallel when there is a lot to cover; spawn them without model or reasoning_effort, so they keep yours. Do the reasoning yourself, and check first-hand the facts your conclusion rests on.\n'
     for f in "$@"; do
       [ -f "$f" ] || continue
       printf '\n\n===== %s =====\n\n' "$f"
